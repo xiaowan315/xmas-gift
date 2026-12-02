@@ -2659,17 +2659,54 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     if (opened) prefetchHand();
   });
 
-  // 打开设置 = 有意图，顺手把 17 MB 的手势模型放到后台下（不需要摄像头权限；失败不打扰）
+  // 打开设置 = 有意图，顺手把 17 MB 的手势资源放到后台下（不需要摄像头权限）
+  var handAssets = [
+    'vendor/wasm/vision_wasm_internal.js',
+    'vendor/wasm/vision_wasm_internal.wasm',
+    'assets/hand_landmarker.task'
+  ];
+
+  function fetchWithProgress(url, onBytes) {
+    return fetch(url, { cache: 'force-cache' }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.body || !res.body.getReader) return res.arrayBuffer().then(function (b) { onBytes(b.byteLength); });
+      var reader = res.body.getReader(), received = 0;
+      return new Promise(function (resolve, reject) {
+        (function pump() {
+          reader.read().then(function (chunk) {
+            if (chunk.done) { resolve(); return; }
+            received += chunk.value.length;
+            onBytes(chunk.value.length);
+            pump();
+          }).catch(reject);
+        })();
+      });
+    });
+  }
+
   function prefetchHand() {
     if (!secureCam() || hand.landmarker || hand.prefetch) return;
     hand.prefetch = true;
-    camBtn('模型下载中', true);
-    withTimeout(loadHandModel(), 240000, false).then(function (ok) {
-      hand.prefetch = false;
-      if (hand.on || cam.on) return;
-      camBtn(ok ? '手势就绪' : '手势识别', false);
-      if (ok) showToast('手势已就绪：点「手势就绪」授权摄像头即可用', 3600);
+    var totalMB = 17.3, doneBytes = 0;
+    camBtn('手势 0%', true);
+    var chain = Promise.resolve();
+    handAssets.forEach(function (rel) {
+      chain = chain.then(function () {
+        return fetchWithProgress(new URL(rel, location.href).href, function (n) {
+          doneBytes += n;
+          var pct = Math.min(99, Math.round(doneBytes / (totalMB * 1048576) * 100));
+          camBtn('手势 ' + pct + '%', true);
+        });
+      });
     });
+    chain.then(function () { return loadHandModel(); })
+      .catch(function () { return loadHandModel(); })   // 预取失败也试一次直连
+      .then(function (ok) {
+        hand.prefetch = false;
+        if (hand.on || cam.on) return;
+        camBtn(ok ? '手势就绪' : '手势识别', false);
+        if (ok) showToast('手势已就绪：点「手势就绪」授权摄像头即可用', 3600);
+      });
   }
   panelEl.addEventListener('click', function (e) { e.stopPropagation(); });
   document.addEventListener('click', function () { panelEl.classList.remove('open'); });
