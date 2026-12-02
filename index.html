@@ -1870,7 +1870,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     var base = window.__XMAS_GESTURE_BASE__;
     var wasmDir = new URL(base + 'wasm', location.href).href;
     var bundle = new URL(base + 'vision_bundle.mjs', location.href).href;
-    var model = new URL(base + 'hand_landmarker.task', location.href).href;
+    var model = new URL('assets/hand_landmarker.task', location.href).href;
     return import(bundle).then(function (mod) {
       return mod.FilesetResolver.forVisionTasks(wasmDir).then(function (fileset) {
         return mod.HandLandmarker.createFromOptions(fileset, {
