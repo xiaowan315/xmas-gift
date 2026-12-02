@@ -213,7 +213,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   <div class="row"><span class="lbl">相框照片（最多 4 张，只存在你自己手机里）</span>
     <button class="tog" id="btnPhoto">选照片</button>
     <button class="tog" id="btnPhotoClear">清空</button>
-    <button class="tog" id="tCam">摄像头互动</button>
+    <button class="tog" id="tCam">手势识别</button>
   </div>
   <div class="row">
     <button class="tog" id="btnExport">导出带照片的版本</button>
@@ -1769,6 +1769,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
 
   function stopCamera() {
     cam.on = false;
+    hand.on = false;
     if (cam.stream) {
       cam.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) { } });
       cam.stream = null;
@@ -1778,12 +1779,24 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     if (btn) btn.classList.remove('on');
   }
 
+  function camBtn(text, on) {
+    var b = document.getElementById('tCam');
+    if (!b) return;
+    b.textContent = text;
+    b.classList.toggle('on', !!on);
+  }
+
   function toggleCamera() {
-    if (cam.on) { stopCamera(); showToast('摄像头已关闭', 2000); return; }
+    if (cam.on) { stopCamera(); camBtn('手势识别', false); showToast('摄像头已关闭', 2000); return; }
     if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
       showToast('当前环境拿不到摄像头（需要 https 或 localhost）', 3600);
       return;
     }
+    if (!window.isSecureContext) {
+      showToast('摄像头要 https 网址才给用，本地文件不行', 3600);
+      return;
+    }
+    camBtn('正在开启…', true);
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false })
       .then(function (stream) {
         cam.stream = stream;
@@ -1797,15 +1810,102 @@ body.ready #gear{opacity:.9;pointer-events:auto}
         cam.canvas.width = 32; cam.canvas.height = 24;
         cam.ctx = cam.canvas.getContext('2d');
         cam.prev = null;
-        var go = function () { cam.on = true; var b = document.getElementById('tCam'); if (b) b.classList.add('on'); };
         var pr = v.play();
-        if (pr && pr.then) pr.then(go).catch(go); else go();
-        showToast('摄像头已开 · 对着镜头挥挥手试试', 3600);
+        if (pr && pr.then) pr.catch(function () { });
         if (state.phase === 'card') enterScene();
+        return loadHandModel().then(function (ok) {
+          if (ok) {
+            hand.on = true;
+            camBtn('手势已开', true);
+            showToast('握拳聚拢 · 张掌散开 · 1指换配色 · 2指雪 · 3指烟花', 6000);
+          } else {
+            cam.on = true;
+            camBtn('挥手已开', true);
+            showToast('手势模型没加载，已退回「挥手互动」：对着镜头挥手就放烟花', 5200);
+          }
+        });
       })
       .catch(function (err) {
+        camBtn('手势识别', false);
         showToast('摄像头被拒绝或不可用（' + (err && err.name ? err.name : 'error') + '）', 3800);
       });
+  }
+
+  /* ---- MediaPipe 手部识别（模型随站点一起发，不依赖外网 CDN） ---- */
+  var hand = { on: false, landmarker: null, next: 0, stable: 0, label: '', lastAct: 0 };
+  var H_TIPS = [8, 12, 16, 20], H_PIPS = [6, 10, 14, 18];
+
+  function handClassify(lm) {
+    var wrist = lm[0], straight = 0;
+    for (var i = 0; i < 4; i++) {
+      var tip = lm[H_TIPS[i]], pip = lm[H_PIPS[i]];
+      var dt = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
+      var dp = Math.hypot(pip.x - wrist.x, pip.y - wrist.y);
+      if (dt > dp * 1.12) straight++;
+    }
+    if (straight >= 4) return 'open';
+    if (straight === 0) return 'fist';
+    if (straight === 1) return 'one';
+    if (straight === 2) return 'two';
+    return 'three';
+  }
+
+  function loadHandModel() {
+    if (hand.landmarker) return Promise.resolve(true);
+    if (!window.__XMAS_GESTURE_BASE__) window.__XMAS_GESTURE_BASE__ = 'vendor/';
+    var base = window.__XMAS_GESTURE_BASE__;
+    var wasmDir = new URL(base + 'wasm', location.href).href;
+    var bundle = new URL(base + 'vision_bundle.mjs', location.href).href;
+    var model = new URL(base + 'hand_landmarker.task', location.href).href;
+    return import(bundle).then(function (mod) {
+      return mod.FilesetResolver.forVisionTasks(wasmDir).then(function (fileset) {
+        var opts = function (delegate) {
+          return {
+            baseOptions: { modelAssetPath: model, delegate: delegate },
+            runningMode: 'VIDEO', numHands: 1,
+            minHandDetectionConfidence: 0.55,
+            minHandPresenceConfidence: 0.55,
+            minTrackingConfidence: 0.55
+          };
+        };
+        return mod.HandLandmarker.createFromOptions(fileset, opts('GPU'))
+          .catch(function () { return mod.HandLandmarker.createFromOptions(fileset, opts('CPU')); });
+      });
+    }).then(function (lm) { hand.landmarker = lm; return true; })
+      .catch(function (e) { console.warn('hand model:', e && e.message); return false; });
+  }
+
+  function applyHand(label, hx) {
+    if (state.phase !== 'scene') return;
+    if (label !== hand.label) { hand.label = label; hand.stable = 0; return; }
+    if (++hand.stable < 3) return;
+    var now = state.tNow;
+    if (now - hand.lastAct < 0.9) return;
+    hand.lastAct = now;
+    if (label === 'fist') { state.morphTarget = 1; }
+    else if (label === 'open') { state.morphTarget = 0.03; }
+    else if (label === 'one') {
+      var idx = (THEME_KEYS.indexOf(state.theme) + 1) % THEME_KEYS.length;
+      setTheme(THEME_KEYS[idx]);
+      showToast('配色：' + THEME_LABELS[idx], 1400);
+    } else if (label === 'two') { state.snowOn = !state.snowOn; showToast(state.snowOn ? '雪：开' : '雪：关', 1200); }
+    else if (label === 'three') { launchFirework(); launchFirework(); }
+    // 手在画面里左右移动 → 带动视角
+    if (state.phase === 'scene' && !state.dragging) state.yaw += (0.5 - hx) * 0.012;
+  }
+
+  function updateHand(now) {
+    if (!hand.on || !hand.landmarker || !cam.video) return;
+    if (now < hand.next) return;
+    hand.next = now + 0.07;
+    try {
+      var res = hand.landmarker.detectForVideo(cam.video, now * 1000);
+      if (res && res.landmarks && res.landmarks.length) {
+        var lm = res.landmarks[0];
+        applyHand(handClassify(lm), lm[9].x);
+        state.handSeen = now;
+      }
+    } catch (e) { /* 单帧失败不影响主循环 */ }
   }
 
   function sampleCamera(now) {
@@ -2291,6 +2391,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     state.beat = 0.5 + 0.5 * Math.sin(now * 2.6) * 0.5;
 
     sampleCamera(now);
+    updateHand(now);
     updateMusicVolume(dt);
     render(now);
     if (window.__DBG) {
@@ -2448,7 +2549,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     if (btnExport) btnExport.onclick = exportPage;
     var tCam = document.getElementById('tCam');
     if (tCam) {
-      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || !window.isSecureContext) {
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
         tCam.style.display = 'none';
       } else {
         tCam.onclick = toggleCamera;
