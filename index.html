@@ -1779,6 +1779,20 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     if (btn) btn.classList.remove('on');
   }
 
+  function withTimeout(promise, ms, fallback) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; resolve(fallback); } }, ms);
+      promise.then(function (v) {
+        if (done) return;
+        done = true; clearTimeout(timer); resolve(v);
+      }, function () {
+        if (done) return;
+        done = true; clearTimeout(timer); resolve(fallback);
+      });
+    });
+  }
+
   function camBtn(text, on) {
     var b = document.getElementById('tCam');
     if (!b) return;
@@ -1813,7 +1827,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
         var pr = v.play();
         if (pr && pr.then) pr.catch(function () { });
         if (state.phase === 'card') enterScene();
-        return loadHandModel().then(function (ok) {
+        return withTimeout(loadHandModel(), 15000, false).then(function (ok) {
           if (ok) {
             hand.on = true;
             camBtn('手势已开', true);
@@ -1859,17 +1873,13 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     var model = new URL(base + 'hand_landmarker.task', location.href).href;
     return import(bundle).then(function (mod) {
       return mod.FilesetResolver.forVisionTasks(wasmDir).then(function (fileset) {
-        var opts = function (delegate) {
-          return {
-            baseOptions: { modelAssetPath: model, delegate: delegate },
-            runningMode: 'VIDEO', numHands: 1,
-            minHandDetectionConfidence: 0.55,
-            minHandPresenceConfidence: 0.55,
-            minTrackingConfidence: 0.55
-          };
-        };
-        return mod.HandLandmarker.createFromOptions(fileset, opts('GPU'))
-          .catch(function () { return mod.HandLandmarker.createFromOptions(fileset, opts('CPU')); });
+        return mod.HandLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: model, delegate: 'CPU' },
+          runningMode: 'VIDEO', numHands: 1,
+          minHandDetectionConfidence: 0.55,
+          minHandPresenceConfidence: 0.55,
+          minTrackingConfidence: 0.55
+        });
       });
     }).then(function (lm) { hand.landmarker = lm; return true; })
       .catch(function (e) { console.warn('hand model:', e && e.message); return false; });
@@ -1893,6 +1903,8 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     // 手在画面里左右移动 → 带动视角
     if (state.phase === 'scene' && !state.dragging) state.yaw += (0.5 - hx) * 0.012;
   }
+
+  if (QS.get('debug') === '1') window.__XMAS_LOAD_HAND = loadHandModel;
 
   function updateHand(now) {
     if (!hand.on || !hand.landmarker || !cam.video) return;
