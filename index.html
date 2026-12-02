@@ -1738,8 +1738,31 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     return false;
   }
 
+  function b64FromBytes(bytes) {
+    var s = '', chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(s);
+  }
+
   function exportPage() {
     if (!photoSrc.length) { showToast('先选几张照片再导出', 2400); return; }
+    showToast('正在打包…', 2000);
+    var audioUrl = window.__XMAS_AUDIO_URL__ || '';
+    var prep = audioUrl
+      ? fetch(audioUrl).then(function (r) { return r.arrayBuffer(); }).catch(function () { return null; })
+      : Promise.resolve(null);
+    prep.then(function (buf) {
+      try {
+        doExport(buf ? b64FromBytes(new Uint8Array(buf)) : '');
+      } catch (e) {
+        showToast('这台设备不让浏览器存文件，换电脑试试', 3600);
+      }
+    });
+  }
+
+  function doExport(audioB64) {
     try {
       var clone = document.documentElement.cloneNode(true);
       var el;
@@ -1754,6 +1777,13 @@ body.ready #gear{opacity:.9;pointer-events:auto}
         el.textContent = 'window.__XMAS_PHOTOS__=' + JSON.stringify(photoSrc) + ';';
       }
       var html = '<!doctype html>' + String.fromCharCode(10) + clone.outerHTML;
+      // 音乐内联进导出文件：单独发出去也有声音
+      if (audioB64) {
+        var src = 'window.__XMAS_AUDIO_URL__="' + (window.__XMAS_AUDIO_URL__ || '') + '";window.__XMAS_AUDIO__="";';
+        if (html.indexOf(src) >= 0) {
+          html = html.replace(src, 'window.__XMAS_AUDIO_URL__="";window.__XMAS_AUDIO__="' + audioB64 + '";');
+        }
+      }
       if (QS.get('debug') === '1') window.__XMAS_LAST_EXPORT = html;
       var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       var url = URL.createObjectURL(blob);
