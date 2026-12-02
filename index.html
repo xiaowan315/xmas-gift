@@ -2658,7 +2658,9 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   /* ------------------------------------------------------------- 触控交互 */
   // Pointer 事件优先；老微信内核（没有 PointerEvent）退回 Touch 事件，
   // 两条通道走同一套逻辑，保证手机上都拖得动。
-  var pointers = {}, pinchStart = 0, pinchCam = 0, usingPointer = !!window.PointerEvent;
+  var pointers = {}, pinchStart = 0, pinchCam = 0;
+  // ?input=touch 可强制走 Touch 事件（个别内核 Pointer 事件异常时的手动开关，也用于自测）
+  var usingPointer = !!window.PointerEvent && QS.get('input') !== 'touch';
 
   function onDown(id, x, y) {
     if (window.__DBG) window.__DBG.ptr++;
