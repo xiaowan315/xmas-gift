@@ -1903,7 +1903,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
       showToast('摄像头只在 https 网址下可用', 4000);
       return;
     }
-    camBtn(hand.landmarker ? '正在开启…' : '加载模型…', true);
+    camBtn(hand.landmarker || location.protocol === 'file:' ? '正在开启…' : '加载模型…', true);
     openStream()
       .then(function (stream) {
         cam.stream = stream;
@@ -1920,6 +1920,12 @@ body.ready #gear{opacity:.9;pointer-events:auto}
         var pr = v.play();
         if (pr && pr.then) pr.catch(function () { });
         if (state.phase === 'card') enterScene();
+        if (location.protocol === 'file:') {   // 本地文件拿不到手势模型，直接开挥手互动
+          cam.on = true;
+          camBtn('挥手已开', true);
+          showToast('本地文件里手势识别用不了，已开启「挥手互动」：挥手放烟花', 5200);
+          return null;
+        }
         camBtn('加载模型…', true);
         return withTimeout(loadHandModel(), 60000, false).then(function (ok) {
           if (ok) {
@@ -2738,6 +2744,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   }
 
   function prefetchHand() {
+    if (location.protocol === 'file:') return;   // 单文件版没有 vendor 目录，直接跳过
     if (!secureCam() || hand.landmarker || hand.prefetch) return;
     hand.prefetch = true;
     var totalMB = 17.3, doneBytes = 0;
