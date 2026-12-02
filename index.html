@@ -2614,17 +2614,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     if (btnExport) btnExport.onclick = exportPage;
     var tCam = document.getElementById('tCam');
     if (tCam) tCam.onclick = toggleCamera;   // 永远可点：不支持时给出可操作的原因
-    // 打开设置面板 = 有意图，顺手把 17 MB 的手势模型放到后台下（无摄像头也能预取）
-    if (secureCam() && !hand.landmarker && !hand.prefetch) {
-      hand.prefetch = true;
-      camBtn('模型下载中', true);
-      withTimeout(loadHandModel(), 240000, false).then(function (ok) {
-        hand.prefetch = false;
-        if (cam.on || hand.on) return;
-        camBtn('手势识别', false);
-        if (ok) showToast('手势模型已就绪，点「手势识别」即可用', 3200);
-      });
-    }
+
     updatePhotoUI();
 
 
@@ -2665,8 +2655,22 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   // 开场卡片上的「放入我们的照片」同样是 <label for="fileIn">，原生触发文件选择
   gearEl.addEventListener('click', function (e) {
     e.stopPropagation();
-    panelEl.classList.toggle('open');
+    var opened = panelEl.classList.toggle('open');
+    if (opened) prefetchHand();
   });
+
+  // 打开设置 = 有意图，顺手把 17 MB 的手势模型放到后台下（不需要摄像头权限；失败不打扰）
+  function prefetchHand() {
+    if (!secureCam() || hand.landmarker || hand.prefetch) return;
+    hand.prefetch = true;
+    camBtn('模型下载中', true);
+    withTimeout(loadHandModel(), 240000, false).then(function (ok) {
+      hand.prefetch = false;
+      if (hand.on || cam.on) return;
+      camBtn(ok ? '手势就绪' : '手势识别', false);
+      if (ok) showToast('手势已就绪：点「手势就绪」授权摄像头即可用', 3600);
+    });
+  }
   panelEl.addEventListener('click', function (e) { e.stopPropagation(); });
   document.addEventListener('click', function () { panelEl.classList.remove('open'); });
 
