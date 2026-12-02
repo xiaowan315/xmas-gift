@@ -77,9 +77,15 @@ html,body{
 #cardPhoto{
   margin-top:18px;appearance:none;border:0;background:none;padding:6px 10px;
   color:rgba(255,224,180,.62);font-size:12px;letter-spacing:.08em;
-  border-bottom:1px solid rgba(255,214,158,.28);
+  border-bottom:1px solid rgba(255,214,158,.28);display:inline-block;
 }
 #cardPhoto:active{color:#ffeccd}
+/* 文件选择框必须"可见但看不见"：display:none 在 iOS / 微信里点不动 */
+.file-input{
+  position:fixed;left:-9999px;top:0;width:1px;height:1px;
+  opacity:0;overflow:hidden;pointer-events:none;
+}
+label.tog{cursor:pointer;display:inline-flex;align-items:center}
 
 /* ---------------- 落款 ---------------- */
 #veil{
@@ -194,7 +200,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   <div class="to">TO&nbsp;&nbsp;<span id="cardName">亲爱的你</span></div>
   <p class="lead">愿你被这个冬天温柔以待</p>
   <button id="enter">轻触，点亮圣诞树</button>
-  <button id="cardPhoto">＋ 放入我们的照片</button>
+  <label id="cardPhoto" for="fileIn">＋ 放入我们的照片</label>
   <p class="tip">🎧 建议打开声音 · 手机全屏观看更美</p>
 </section>
 
@@ -211,7 +217,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     <button class="tog" id="tFw">烟花</button>
   </div>
   <div class="row"><span class="lbl">相框照片（最多 4 张，只存在你自己手机里）</span>
-    <button class="tog" id="btnPhoto">选照片</button>
+    <label class="tog" id="btnPhoto" for="fileIn">选照片</label>
     <button class="tog" id="btnPhotoClear">清空</button>
     <button class="tog" id="tCam">手势识别</button>
   </div>
@@ -235,7 +241,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   <p>这个礼物需要一台支持 WebGL 的浏览器。<br>试试用手机自带浏览器打开，或换台设备。</p>
 </div>
 
-<input id="fileIn" type="file" accept="image/*" multiple class="hidden">
+<input id="fileIn" type="file" accept="image/*" multiple class="file-input">
 <script id="photoBootstrap">window.__XMAS_PHOTOS__=[];</script>
 <script>window.__XMAS_AUDIO_URL__="audio/jingle.mp3";window.__XMAS_AUDIO__="";</script>
 <script>/* ==========================================================================
@@ -1800,18 +1806,48 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     b.classList.toggle('on', !!on);
   }
 
+  function openStream() {
+    var tries = [
+      { video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }, audio: false },
+      { video: { facingMode: 'user' }, audio: false },
+      { video: true, audio: false }
+    ];
+    var i = 0;
+    function next() {
+      return navigator.mediaDevices.getUserMedia(tries[i]).catch(function (err) {
+        if (++i < tries.length) return next();
+        throw err;
+      });
+    }
+    return next();
+  }
+
+  function camFail(err) {
+    camBtn('手势识别', false);
+    var name = (err && err.name) || '';
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      showToast('微信里没给摄像头权限：点右上角「…」→「在浏览器打开」即可用', 6000);
+    } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+      showToast('这台设备没找到摄像头', 4000);
+    } else if (!window.isSecureContext) {
+      showToast('摄像头只在 https 网址下可用', 4000);
+    } else {
+      showToast('摄像头打不开（' + (name || '未知原因') + '）：换手机浏览器打开这个链接', 6000);
+    }
+  }
+
   function toggleCamera() {
     if (cam.on) { stopCamera(); camBtn('手势识别', false); showToast('摄像头已关闭', 2000); return; }
     if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-      showToast('当前环境拿不到摄像头（需要 https 或 localhost）', 3600);
+      showToast('这个微信内核不给摄像头：点右上角「…」→「在浏览器打开」', 6000);
       return;
     }
     if (!window.isSecureContext) {
-      showToast('摄像头要 https 网址才给用，本地文件不行', 3600);
+      showToast('摄像头只在 https 网址下可用', 4000);
       return;
     }
     camBtn('正在开启…', true);
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false })
+    openStream()
       .then(function (stream) {
         cam.stream = stream;
         var v = document.createElement('video');
@@ -1827,7 +1863,8 @@ body.ready #gear{opacity:.9;pointer-events:auto}
         var pr = v.play();
         if (pr && pr.then) pr.catch(function () { });
         if (state.phase === 'card') enterScene();
-        return withTimeout(loadHandModel(), 15000, false).then(function (ok) {
+        camBtn('加载模型…', true);
+        return withTimeout(loadHandModel(), 60000, false).then(function (ok) {
           if (ok) {
             hand.on = true;
             camBtn('手势已开', true);
@@ -1839,10 +1876,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
           }
         });
       })
-      .catch(function (err) {
-        camBtn('手势识别', false);
-        showToast('摄像头被拒绝或不可用（' + (err && err.name ? err.name : 'error') + '）', 3800);
-      });
+      .catch(camFail);
   }
 
   /* ---- MediaPipe 手部识别（模型随站点一起发，不依赖外网 CDN） ---- */
@@ -2565,8 +2599,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
 
     var fileIn = document.getElementById('fileIn');
     if (fileIn) fileIn.addEventListener('change', function () { readPhotoFiles(fileIn.files); });
-    var btnPhoto = document.getElementById('btnPhoto');
-    if (btnPhoto) btnPhoto.onclick = function () { if (fileIn) { fileIn.value = ''; fileIn.click(); } };
+      // 「选照片」是 <label for="fileIn">，点击由浏览器原生接管，不用 JS 触发
     var btnClear = document.getElementById('btnPhotoClear');
     if (btnClear) btnClear.onclick = function () {
       applyPhotoSources([]);
@@ -2576,13 +2609,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
     var btnExport = document.getElementById('btnExport');
     if (btnExport) btnExport.onclick = exportPage;
     var tCam = document.getElementById('tCam');
-    if (tCam) {
-      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-        tCam.style.display = 'none';
-      } else {
-        tCam.onclick = toggleCamera;
-      }
-    }
+    if (tCam) tCam.onclick = toggleCamera;   // 永远可点：不支持时给出可操作的原因
     updatePhotoUI();
 
 
@@ -2620,12 +2647,7 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   }
 
   document.getElementById('enter').addEventListener('click', enterScene);
-  var cardPhoto = document.getElementById('cardPhoto');
-  if (cardPhoto) cardPhoto.addEventListener('click', function (e) {
-    e.stopPropagation();
-    var fi = document.getElementById('fileIn');
-    if (fi) { fi.value = ''; fi.click(); }
-  });
+  // 开场卡片上的「放入我们的照片」同样是 <label for="fileIn">，原生触发文件选择
   gearEl.addEventListener('click', function (e) {
     e.stopPropagation();
     panelEl.classList.toggle('open');
@@ -2634,16 +2656,18 @@ body.ready #gear{opacity:.9;pointer-events:auto}
   document.addEventListener('click', function () { panelEl.classList.remove('open'); });
 
   /* ------------------------------------------------------------- 触控交互 */
-  var pointers = {}, pinchStart = 0, pinchCam = 0;
+  // Pointer 事件优先；老微信内核（没有 PointerEvent）退回 Touch 事件，
+  // 两条通道走同一套逻辑，保证手机上都拖得动。
+  var pointers = {}, pinchStart = 0, pinchCam = 0, usingPointer = !!window.PointerEvent;
 
-  canvas.addEventListener('pointerdown', function (e) {
+  function onDown(id, x, y) {
     if (window.__DBG) window.__DBG.ptr++;
     if (state.phase !== 'scene') return;
-    pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    pointers[id] = { x: x, y: y };
     state.dragging = true;
     state.moved = 0;
     state.downAt = performance.now();
-    state.downX = e.clientX; state.downY = e.clientY;
+    state.downX = x; state.downY = y;
     state.longPress = false;
     if (Object.keys(pointers).length === 1) {
       clearTimeout(state.pressTimer);
@@ -2657,14 +2681,14 @@ body.ready #gear{opacity:.9;pointer-events:auto}
       pinchStart = Math.hypot(pointers[ks[0]].x - pointers[ks[1]].x, pointers[ks[0]].y - pointers[ks[1]].y);
       pinchCam = state.camZ;
     }
-  });
+  }
 
-  canvas.addEventListener('pointermove', function (e) {
+  function onMove(id, x, y) {
     if (state.phase !== 'scene') return;
-    var p = pointers[e.pointerId];
+    var p = pointers[id];
     if (!p) return;
-    var dx = e.clientX - p.x, dy = e.clientY - p.y;
-    p.x = e.clientX; p.y = e.clientY;
+    var dx = x - p.x, dy = y - p.y;
+    p.x = x; p.y = y;
     state.moved += Math.abs(dx) + Math.abs(dy);
     var n = Object.keys(pointers).length;
     if (n >= 2) {
@@ -2677,25 +2701,24 @@ body.ready #gear{opacity:.9;pointer-events:auto}
       state.yaw -= dx * 0.006;
       state.pitch = clamp(state.pitch + dy * 0.004, -SC.pitchLimit, SC.pitchLimit);
     }
-  });
+  }
 
-  function endPointer(e) {
+  function onUp(id) {
     var wasCount = Object.keys(pointers).length;
-    delete pointers[e.pointerId];
+    delete pointers[id];
     if (wasCount === 0) return;
     if (Object.keys(pointers).length === 0) {
       clearTimeout(state.pressTimer);
       state.dragging = false;
       var nowMs = performance.now();
-      var dt = nowMs - state.downAt;
+      var holdMs = nowMs - state.downAt;
       if (state.longPress) {
         state.longPress = false;
         state.morphTarget = 1;          // 松手 = 握拳聚拢
-      } else if (dt < 400 && state.moved < 14 && state.phase === 'scene') {
+      } else if (holdMs < 450 && state.moved < 16 && state.phase === 'scene') {
         var ndcX = (state.downX / window.innerWidth) * 2 - 1;
         if (window.__DBG) window.__DBG.taps++;
-        // 双击换配色；单击放烟花
-        if (nowMs - (state.lastTapAt || 0) < 330) {
+        if (nowMs - (state.lastTapAt || 0) < 340) {
           state.lastTapAt = 0;
           var idx = (THEME_KEYS.indexOf(state.theme) + 1) % THEME_KEYS.length;
           setTheme(THEME_KEYS[idx]);
@@ -2706,21 +2729,58 @@ body.ready #gear{opacity:.9;pointer-events:auto}
           state.fwNext = state.tNow + 1.4;
         }
       }
-      // 缓慢回落到默认距离
       state.camZTarget = null;
     }
   }
-  canvas.addEventListener('pointerup', endPointer);
-  canvas.addEventListener('pointercancel', endPointer);
+
+  if (usingPointer) {
+    canvas.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      onDown(e.pointerId, e.clientX, e.clientY);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      onMove(e.pointerId, e.clientX, e.clientY);
+    });
+    canvas.addEventListener('pointerup', function (e) { onUp(e.pointerId); });
+    canvas.addEventListener('pointercancel', function (e) { onUp(e.pointerId); });
+    canvas.addEventListener('pointerleave', function (e) { onUp(e.pointerId); });
+  } else {
+    canvas.addEventListener('touchstart', function (e) {
+      e.preventDefault();
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var t = e.changedTouches[i];
+        onDown('t' + t.identifier, t.clientX, t.clientY);
+      }
+    }, { passive: false });
+    canvas.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var t = e.changedTouches[i];
+        onMove('t' + t.identifier, t.clientX, t.clientY);
+      }
+    }, { passive: false });
+    var tEnd = function (e) {
+      for (var i = 0; i < e.changedTouches.length; i++) onUp('t' + e.changedTouches[i].identifier);
+    };
+    canvas.addEventListener('touchend', tEnd);
+    canvas.addEventListener('touchcancel', tEnd);
+    // 也保留鼠标（桌面上的老浏览器）
+    canvas.addEventListener('mousedown', function (e) { onDown('m', e.clientX, e.clientY); });
+    canvas.addEventListener('mousemove', function (e) { if (pointers.m) onMove('m', e.clientX, e.clientY); });
+    canvas.addEventListener('mouseup', function () { if (pointers.m) onUp('m'); });
+  }
+
   canvas.addEventListener('wheel', function (e) {
     if (state.phase !== 'scene') return;
     e.preventDefault();
     state.camZTarget = clamp(state.camZ - e.deltaY * 0.02, fitCamera() * 0.55, fitCamera() * 1.7);
   }, { passive: false });
 
-  // 阻止微信里的页面回弹
+  // 阻止微信里的页面回弹 / 双指缩放整页
   document.addEventListener('touchmove', function (e) { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
+
 
   /* ------------------------------------------------------------- 启动流程 */
   function showFallback() {
